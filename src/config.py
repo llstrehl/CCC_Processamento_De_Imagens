@@ -44,6 +44,19 @@ MORPH_ITERATIONS = 3
 MAX_WIDTH_PX = 1280
 MIN_WIDTH_PX = 800
 
+# Correção de iluminação: o perfil de luz é estimado com um borrão cujo sigma é
+# esta fração do lado maior da imagem. Precisa ser largo o bastante para apagar
+# os grãos e estreito o bastante para acompanhar a queda de luz nas bordas.
+FLATFIELD_SIGMA_RATIO = 0.06
+
+# Um grão nunca ocupa uma fatia grande da foto. Contornos acima desta fração da
+# área da imagem são manchas de luz ou a superfície inteira, não grãos.
+MAX_AREA_FRACTION = 0.08
+
+# Um canal que marca mais que esta fração da imagem como objeto está medindo
+# mancha de luz, não grão, e é descartado na montagem da máscara.
+MAX_MASK_COVERAGE = 0.40
+
 # --------------------------------------------------------------------------
 # Detecção da moeda (HoughCircles)
 # --------------------------------------------------------------------------
@@ -51,6 +64,11 @@ COIN_MIN_RADIUS = 20
 COIN_MAX_RADIUS = 300
 COIN_PARAM1 = 100
 COIN_PARAM2 = 30
+
+# Identificação da moeda entre os objetos já segmentados: ela precisa ser bem
+# maior que o grão típico do lote e redonda de verdade.
+COIN_MIN_AREA_RATIO = 3.0
+COIN_MIN_CIRCULARITY = 0.80
 
 # --------------------------------------------------------------------------
 # Classificação

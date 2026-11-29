@@ -42,12 +42,11 @@ def analyze(image, coin_name=config.DEFAULT_COIN, classifier=None,
 
     image, _ = seg.resize_to_width(image)
 
-    # 1. Moeda de referência -------------------------------------------------
-    coin = scale_mod.detect_coin(image) if use_coin else None
-
-    # 2. Segmentação ---------------------------------------------------------
-    contours, _ = seg.segment_grains(image, light_background=light_background,
-                                     ignore_circle=coin)
+    # 1. Segmentação ---------------------------------------------------------
+    # Tudo é segmentado junto, moeda inclusive: com o limiar da transformada de
+    # distância calculado por mancha, um objeto grande no meio dos grãos não
+    # atrapalha mais os pequenos.
+    contours, _ = seg.segment_grains(image, light_background=light_background)
 
     if not contours:
         raise AnalysisError(
@@ -55,10 +54,21 @@ def analyze(image, coin_name=config.DEFAULT_COIN, classifier=None,
             "entre os grãos e a superfície e se está em foco."
         )
 
-    # A moeda só vale como referência se for bem maior que os grãos
-    escala_ok = use_coin and scale_mod.validate_coin(coin, contours)
-    if not escala_ok:
-        coin = None
+    # 2. Moeda de referência -------------------------------------------------
+    # A moeda é escolhida entre os objetos encontrados, e só sai da lista de
+    # grãos depois de reconhecida.
+    coin = None
+    encontrada = scale_mod.find_coin(contours) if use_coin else None
+    if encontrada is not None:
+        indice, coin = encontrada
+        contours = [c for i, c in enumerate(contours) if i != indice]
+
+    escala_ok = coin is not None and bool(contours)
+    if not contours:
+        raise AnalysisError(
+            "Só foi encontrado um objeto grande e redondo na foto, que parece "
+            "ser a moeda. Espalhe os grãos e fotografe de novo."
+        )
 
     # 3. Escala e tamanhos ---------------------------------------------------
     if escala_ok:

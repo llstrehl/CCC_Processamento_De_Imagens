@@ -35,6 +35,63 @@ def detect_coin(image, min_radius=config.COIN_MIN_RADIUS,
     return float(x), float(y), float(r)
 
 
+def circularity(contour):
+    """Quanto o contorno preenche o menor círculo que cabe em volta dele.
+
+    Vale 1 no círculo perfeito e cai conforme a forma se alonga. Prefiro esta
+    medida à clássica ``4·pi·área / perímetro²`` porque o contorno que sai do
+    Watershed é serrilhado, e serrilha infla o perímetro: pela fórmula clássica
+    uma moeda redonda chega a medir 0,85, no mesmo patamar de um grão oval, e
+    as duas coisas deixam de se distinguir.
+    """
+    (_, _), raio = cv2.minEnclosingCircle(contour)
+    if raio <= 0:
+        return 0.0
+    return float(cv2.contourArea(contour) / (np.pi * raio * raio))
+
+
+def find_coin(contours, min_ratio=config.COIN_MIN_AREA_RATIO,
+              min_circularity=config.COIN_MIN_CIRCULARITY):
+    """Acha a moeda entre os objetos já segmentados.
+
+    Devolve ``(índice, (x, y, raio))`` ou ``None``.
+
+    A moeda é procurada entre os contornos reais da foto, e não por detecção
+    de círculos na imagem crua. Procurar círculos na imagem crua achava borrão
+    de luz e sombra no papel: numa foto sem moeda nenhuma o detector elegia uma
+    mancha clara do tamanho de meia imagem, e os grãos debaixo dela sumiam da
+    contagem sem ninguém perceber.
+
+    Para ser moeda o objeto precisa das duas coisas ao mesmo tempo: ser bem
+    maior que o grão típico do lote e ser redondo de verdade.
+    """
+    if len(contours) < 2:
+        return None
+
+    areas = np.array([cv2.contourArea(c) for c in contours], dtype=np.float64)
+    mediana = float(np.median(areas))
+    if mediana <= 0:
+        return None
+
+    candidatos = [
+        indice for indice, contorno in enumerate(contours)
+        if areas[indice] >= min_ratio * mediana
+        and circularity(contorno) >= min_circularity
+    ]
+    if not candidatos:
+        return None
+
+    indice = max(candidatos, key=lambda i: areas[i])
+    momentos = cv2.moments(contours[indice])
+    if momentos["m00"] == 0:
+        return None
+
+    centro_x = momentos["m10"] / momentos["m00"]
+    centro_y = momentos["m01"] / momentos["m00"]
+    raio = float(np.sqrt(areas[indice] / np.pi))
+    return indice, (centro_x, centro_y, raio)
+
+
 def validate_coin(coin, contours, min_ratio=2.0):
     """Confere se o círculo detectado é mesmo a moeda, e não um grão.
 

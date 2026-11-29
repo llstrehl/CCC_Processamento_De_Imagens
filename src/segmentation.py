@@ -31,6 +31,28 @@ def resize_to_width(image, max_width=config.MAX_WIDTH_PX, min_width=config.MIN_W
     return cv2.resize(image, new_size, interpolation=interpolation), factor
 
 
+def flatten_illumination(gray, sigma_ratio=config.FLATFIELD_SIGMA_RATIO):
+    """Achata a iluminação da foto antes de decidir o que é grão.
+
+    Celular escurece os cantos e a mão de quem fotografa joga sombra de um
+    lado. O limiar de Otsu é um corte único de brilho para a imagem toda, então
+    com a luz caindo nas bordas ele não separa mais grão de superfície: a
+    mancha clara do meio do papel vira um objeto gigante e o relevo da
+    superfície, nas bordas escuras, vira dezenas de grãozinhos.
+
+    A correção é clássica de microscopia: estimar o perfil de iluminação com um
+    borrão largo — largo o bastante para apagar os grãos e manter só o
+    gradiente de luz — e dividir a imagem por esse perfil. O que sobra é a foto
+    como se a luz fosse uniforme.
+    """
+    sigma = max(gray.shape[:2]) * sigma_ratio
+    fundo = cv2.GaussianBlur(gray.astype(np.float32), (0, 0), sigma)
+    fundo[fundo < 1.0] = 1.0
+
+    plano = (gray.astype(np.float32) / fundo) * float(np.mean(fundo))
+    return cv2.normalize(plano, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+
+
 def has_light_background(gray, border=10):
     """Decide se o fundo da foto é claro olhando a borda da imagem.
 
@@ -51,21 +73,104 @@ def has_light_background(gray, border=10):
     return float(np.median(moldura)) > float(limiar)
 
 
-def build_mask(image, light_background=None):
-    """Monta a máscara binária em que os grãos ficam brancos."""
+def otsu_quality(canal):
+    """Mede o quanto o limiar de Otsu separa bem este canal, de 0 a 1.
+
+    É a razão entre a variância entre as duas classes e a variância total — o
+    próprio número que o método de Otsu maximiza. Perto de 1 significa dois
+    grupos de pixels bem destacados (objeto e fundo); perto de 0, um borrão só.
+    Serve para escolher, sem palpite, em qual canal vale a pena cortar.
+    """
+    histograma = cv2.calcHist([canal], [0], None, [256], [0, 256]).ravel()
+    total = histograma.sum()
+    if total <= 0:
+        return 0.0
+
+    p = histograma / total
+    niveis = np.arange(256, dtype=np.float64)
+    omega = np.cumsum(p)
+    mu = np.cumsum(p * niveis)
+    mu_total = mu[-1]
+
+    denominador = omega * (1.0 - omega)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        entre_classes = np.where(denominador > 1e-12,
+                                 (mu_total * omega - mu) ** 2 / denominador, 0.0)
+
+    variancia_total = float(np.sum(p * (niveis - mu_total) ** 2))
+    if variancia_total <= 0:
+        return 0.0
+    return float(entre_classes.max() / variancia_total)
+
+
+def _mask_from_channel(canal, light_background=None):
+    """Corta um canal em dois pelo Otsu, deixando o objeto em branco.
+
+    O lado que vira objeto é decidido pela moldura da foto, que é superfície e
+    não grão.
+    """
+    if light_background is None:
+        light_background = has_light_background(canal)
+    modo = cv2.THRESH_BINARY_INV if light_background else cv2.THRESH_BINARY
+    _, mascara = cv2.threshold(canal, 0, 255, modo | cv2.THRESH_OTSU)
+    return mascara, light_background
+
+
+def build_mask(image, light_background=None, flatten=True):
+    """Monta a máscara binária em que os grãos ficam brancos.
+
+    Testa dois caminhos e fica com o que separar melhor:
+
+    * **brilho**, com a iluminação achatada — funciona quando grão e superfície
+      têm tons diferentes de cinza;
+    * **saturação** — funciona quando o grão tem cor e a superfície não, que é o
+      caso de grão amarelo sobre papel branco. A saturação quase não sofre com
+      sombra e com queda de luz nas bordas, e ignora o relevo da superfície:
+      um papel toalha texturizado continua sendo branco sem cor nenhuma, por
+      mais sombrinha que o relevo faça.
+
+    A escolha é feita pela qualidade do corte de Otsu em cada canal, não por
+    palpite, e o caminho escolhido volta junto para quem quiser registrar.
+    """
     # Suaviza regiões de cor parecida preservando as bordas (reduz ruído)
     shifted = cv2.pyrMeanShiftFiltering(image, config.MEAN_SHIFT_SP, config.MEAN_SHIFT_SR)
 
-    gray = cv2.cvtColor(shifted, cv2.COLOR_BGR2GRAY)
-    gray = cv2.normalize(gray, None, alpha=0, beta=255, norm_type=cv2.NORM_MINMAX)
+    brilho = cv2.cvtColor(shifted, cv2.COLOR_BGR2GRAY)
+    if flatten:
+        brilho = flatten_illumination(brilho)
+    brilho = cv2.normalize(brilho, None, alpha=0, beta=255, norm_type=cv2.NORM_MINMAX)
 
-    if light_background is None:
-        light_background = has_light_background(gray)
+    saturacao = cv2.cvtColor(shifted, cv2.COLOR_BGR2HSV)[:, :, 1]
+    saturacao = cv2.normalize(saturacao, None, alpha=0, beta=255, norm_type=cv2.NORM_MINMAX)
 
-    # Fundo claro: os grãos são os pixels escuros, então inverte o limiar.
-    modo = cv2.THRESH_BINARY_INV if light_background else cv2.THRESH_BINARY
-    _, thresh = cv2.threshold(gray, 0, 255, modo | cv2.THRESH_OTSU)
-    return thresh, light_background
+    candidatos = []
+    for canal in (brilho, saturacao):
+        mascara, fundo_claro = _mask_from_channel(canal, light_background)
+        cobertura = float((mascara > 0).mean())
+        candidatos.append({
+            "mascara": mascara,
+            "fundo_claro": fundo_claro,
+            "cobertura": cobertura,
+            "qualidade": otsu_quality(canal),
+        })
+
+    # Grãos espalhados sobre uma superfície nunca ocupam a maior parte da foto.
+    # Um canal que marca metade da imagem como objeto está medindo outra coisa
+    # — quase sempre a mancha de luz do meio do papel — e é descartado.
+    uteis = [c for c in candidatos if c["cobertura"] <= config.MAX_MASK_COVERAGE]
+    if not uteis:
+        uteis = [max(candidatos, key=lambda c: c["qualidade"])]
+
+    # Os canais se complementam e por isso somam, em vez de competir: a
+    # saturação enxerga o grão colorido mas é cega para a moeda, que é cinza e
+    # não tem cor nenhuma; o brilho enxerga a moeda. Usar só um dos dois perde
+    # metade da cena.
+    mascara = uteis[0]["mascara"]
+    for outro in uteis[1:]:
+        mascara = cv2.bitwise_or(mascara, outro["mascara"])
+
+    light_background = uteis[0]["fundo_claro"]
+    return mascara, light_background
 
 
 def segment_grains(image, light_background=None, dist_factor=config.DIST_FACTOR,
@@ -77,6 +182,8 @@ def segment_grains(image, light_background=None, dist_factor=config.DIST_FACTOR,
     referência — cujo contorno é descartado da lista de grãos.
     """
     thresh, _ = build_mask(image, light_background)
+
+    area_maxima = config.MAX_AREA_FRACTION * image.shape[0] * image.shape[1]
 
     # A moeda sai da máscara antes de qualquer coisa. O limiar da transformada
     # de distância é uma fração do valor MÁXIMO da imagem: deixar a moeda ali
@@ -120,6 +227,10 @@ def segment_grains(image, light_background=None, dist_factor=config.DIST_FACTOR,
         if not found:
             continue
         contour = max(found, key=cv2.contourArea)
+        if cv2.contourArea(contour) > area_maxima:
+            # Mancha de luz ou a superfície inteira tomada como objeto: um grão
+            # jamais ocupa essa fatia da foto.
+            continue
         if cv2.contourArea(contour) < min_area:
             continue
         if ignore_circle is not None and _inside_circle(contour, ignore_circle):

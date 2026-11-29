@@ -21,6 +21,29 @@ from tests.synthetic import make_image
 
 
 # --------------------------------------------------------------------------
+# Apoio
+# --------------------------------------------------------------------------
+@pytest.fixture
+def classificador_baseline():
+    """Classificador forçado no critério clássico, sem a CNN.
+
+    Vários testes documentam o comportamento do baseline. Sem forçar, eles
+    passariam a exercitar a CNN assim que o arquivo do modelo existisse no
+    repositório — e deixariam de testar o que o nome deles promete.
+    """
+    return clf.CNNClassifier(model_path="models/modelo_que_nao_existe.keras")
+
+
+def modelo_disponivel():
+    """Diz se a CNN está realmente utilizável nesta máquina.
+
+    Não basta o arquivo existir: sem o TensorFlow instalado o modelo não
+    carrega, e o teste da CNN precisa ser pulado em vez de falhar.
+    """
+    return clf.load_model() is not None
+
+
+# --------------------------------------------------------------------------
 # Segmentação
 # --------------------------------------------------------------------------
 def test_conta_todos_os_graos():
@@ -60,7 +83,7 @@ def test_graos_quebrados_sobrevivem_ao_limiar_local():
     assert pipeline.analyze(imagem)["summary"]["total"] == total
 
 
-def test_baseline_assume_maioria_de_graos_inteiros():
+def test_baseline_assume_maioria_de_graos_inteiros(classificador_baseline):
     """Documenta a premissa do critério clássico, para ela não surpreender.
 
     O baseline compara cada grão com a área mediana do lote. Num lote em que
@@ -69,10 +92,28 @@ def test_baseline_assume_maioria_de_graos_inteiros():
     pena treinar a CNN, que olha a forma de cada grão e não depende do lote.
     """
     maioria_inteira, _, defeituosos = make_image(n_inteiros=12, n_quebrados=4, seed=31)
-    assert pipeline.analyze(maioria_inteira)["summary"]["defeituosos"] == defeituosos
+    resultado = pipeline.analyze(maioria_inteira, classifier=classificador_baseline)
+    assert resultado["summary"]["defeituosos"] == defeituosos
 
     maioria_quebrada, _, muitos = make_image(n_inteiros=4, n_quebrados=8, seed=31)
-    assert pipeline.analyze(maioria_quebrada)["summary"]["defeituosos"] < muitos
+    resultado = pipeline.analyze(maioria_quebrada, classifier=classificador_baseline)
+    assert resultado["summary"]["defeituosos"] < muitos
+
+
+@pytest.mark.skipif(not modelo_disponivel(),
+                    reason="models/grain_cnn.keras não está presente")
+def test_cnn_supera_o_baseline_em_lote_dominado_por_pedacos():
+    """A CNN olha cada grão isoladamente, então o lote não a engana.
+
+    Mesmo cenário do teste acima, em que o baseline erra por construção: aqui
+    a rede precisa apontar todos os pedaços. É o teste que justifica a CNN
+    existir no projeto.
+    """
+    imagem, _, defeituosos = make_image(n_inteiros=4, n_quebrados=8, seed=31)
+    resultado = pipeline.analyze(imagem, classifier=clf.CNNClassifier())
+
+    assert resultado["modo"] == "CNN"
+    assert resultado["summary"]["defeituosos"] == defeituosos
 
 
 def test_reduz_foto_grande():

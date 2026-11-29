@@ -97,10 +97,16 @@ def crop_grain(image, contour, size=config.CROP_SIZE, margin=config.CROP_MARGIN)
 # CNN
 # --------------------------------------------------------------------------
 def load_model(path=config.MODEL_PATH):
-    """Carrega a CNN treinada. Devolve ``None`` se o arquivo não existir.
+    """Carrega a CNN treinada. Devolve ``None`` quando não dá para carregar.
 
     O import do TensorFlow fica aqui dentro de propósito: ele demora alguns
     segundos e só é necessário quando existe modelo para carregar.
+
+    Devolver ``None`` em vez de estourar é intencional. Se o TensorFlow não
+    estiver instalado na máquina, ou o arquivo do modelo estiver corrompido, a
+    aplicação precisa continuar funcionando pelo critério clássico — numa
+    apresentação, contar grãos sem a rede é muito melhor que uma janela que
+    nem abre.
     """
     from pathlib import Path
 
@@ -108,8 +114,15 @@ def load_model(path=config.MODEL_PATH):
     if not path.exists():
         return None
 
-    from tensorflow import keras
-    return keras.models.load_model(path)
+    try:
+        from tensorflow import keras
+    except ImportError:
+        return None
+
+    try:
+        return keras.models.load_model(path)
+    except Exception:
+        return None
 
 
 def classify_cnn(model, grain_crops):
