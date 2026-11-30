@@ -176,6 +176,12 @@ fallback sem modelo e as mensagens de erro. As fotos usadas nos testes são
 geradas por `tests/synthetic.py` com quantidade de grãos conhecida, então o
 resultado esperado é exato e não depende de nenhum arquivo externo.
 
+## Exemplo de Interface
+
+<img width="1400" height="632" alt="image" src="https://github.com/user-attachments/assets/27eb8aa0-7776-4dec-9252-7c1a3ef3cd64" />
+
+
 ## Vídeo demonstrativo
 
 (adicionar aqui o link do vídeo antes da apresentação)
+
