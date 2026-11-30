@@ -51,7 +51,11 @@ FLATFIELD_SIGMA_RATIO = 0.06
 
 # Um grão nunca ocupa uma fatia grande da foto. Contornos acima desta fração da
 # área da imagem são manchas de luz ou a superfície inteira, não grãos.
-MAX_AREA_FRACTION = 0.08
+# O limite precisa deixar passar a moeda, que é bem maior que um grão: numa foto
+# recortada perto dos grãos ela chega a 12% da área (medido numa foto de soja
+# com moeda de 1 real). Com 8% ela era descartada antes de find_coin enxergá-la,
+# e os tamanhos em mm não eram calculados.
+MAX_AREA_FRACTION = 0.15
 
 # Um canal que marca mais que esta fração da imagem como objeto está medindo
 # mancha de luz, não grão, e é descartado na montagem da máscara.

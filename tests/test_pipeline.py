@@ -211,7 +211,17 @@ def test_classificador_cai_no_baseline_sem_modelo():
     imagem, total, _ = make_image(n_inteiros=8, n_quebrados=2, seed=7)
     resultado = pipeline.analyze(imagem, classifier=classificador)
     assert resultado["summary"]["total"] == total
-    assert "baseline" in resultado["modo"]
+    assert "clássico" in resultado["modo"]
+
+
+def test_classificador_pode_forcar_o_criterio_classico():
+    """Mesmo com o modelo no lugar, dá para pedir o critério clássico.
+
+    É o que a interface usa para mostrar os dois resultados na mesma foto.
+    """
+    classificador = clf.CNNClassifier(usar_cnn=False)
+    assert classificador.model is None
+    assert classificador.modo == "critério clássico"
 
 
 # --------------------------------------------------------------------------

@@ -17,6 +17,7 @@ assim nenhum círculo falso é tomado como moeda e apaga os grãos.
 
 import argparse
 from pathlib import Path
+
 import cv2
 
 from . import classifier as clf
@@ -30,25 +31,25 @@ EXTENSOES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 def extrair_de_foto(caminho, pasta_saida, prefixo=None, usar_moeda=True):
     """Extrai os recortes de uma foto e devolve quantos foram salvos por classe.
 
-    Com ``usar_moeda=False`` a detecção da moeda é pulada. Sem isso, numa foto
-    sem moeda o HoughCircles pode achar um círculo falso grande, e os grãos
-    dentro dele são apagados da máscara antes de a moeda ser validada.
+    A moeda é identificada do mesmo jeito que em ``pipeline.analyze``: tudo é
+    segmentado primeiro e a moeda é escolhida entre os objetos encontrados por
+    ``scale.find_coin``, saindo da lista só depois de reconhecida. Assim ela
+    não vira um recorte de "grão" no dataset. Com ``usar_moeda=False`` essa
+    procura é pulada.
     """
     from .pipeline import load_image
 
     imagem = load_image(caminho)
     imagem, _ = seg.resize_to_width(imagem)
-    contours, _ = seg.segment_grains(imagem, light_background=light_background)
+    contornos, _ = seg.segment_grains(imagem)
 
-
-    # A moeda é escolhida entre os objetos encontrados, e só sai da lista de
-    # grãos depois de reconhecida.
-    coin = None
-    encontrada = scale_mod.find_coin(contours) if use_coin else None
+    encontrada = scale_mod.find_coin(contornos) if usar_moeda else None
     if encontrada is not None:
-        indice, coin = encontrada
-        contours = [c for i, c in enumerate(contours) if i != indice]
-    
+        indice_moeda, _ = encontrada
+        contornos = [c for i, c in enumerate(contornos) if i != indice_moeda]
+
+    if not contornos:
+        return {"inteiro": 0, "defeituoso": 0}
 
     rotulos = clf.classify_all_baseline(contornos)
     prefixo = prefixo or Path(caminho).stem

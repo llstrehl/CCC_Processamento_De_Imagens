@@ -157,11 +157,16 @@ class CNNClassifier:
 
     ``modo`` informa, depois do primeiro uso, qual caminho foi seguido — é o
     que a interface mostra ao usuário.
+
+    ``usar_cnn=False`` força o critério clássico mesmo existindo modelo. Serve
+    para comparar os dois lado a lado: cada um erra por um motivo diferente
+    quando o grão não é soja, e ver os dois números ajuda a entender onde cada
+    abordagem se apoia.
     """
 
-    def __init__(self, model_path=config.MODEL_PATH):
-        self.model = load_model(model_path)
-        self.modo = "CNN" if self.model is not None else "baseline clássico"
+    def __init__(self, model_path=config.MODEL_PATH, usar_cnn=True):
+        self.model = load_model(model_path) if usar_cnn else None
+        self.modo = "CNN" if self.model is not None else "critério clássico"
 
     def classify(self, image, contours):
         if not contours:
@@ -176,7 +181,7 @@ class CNNClassifier:
         except Exception:
             # Se a inferência falhar na apresentação, o lote ainda é
             # classificado pelo baseline em vez de a aplicação quebrar.
-            self.modo = "baseline clássico (a CNN falhou)"
+            self.modo = "critério clássico (a CNN falhou)"
             return classify_all_baseline(contours)
 
 

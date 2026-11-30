@@ -4,6 +4,12 @@ Fluxo da tela: o usuário escolhe a foto, confere qual moeda está na imagem,
 clica em Analisar e vê a foto com os grãos marcados em verde (inteiros) e
 vermelho (defeituosos), junto com o resumo do lote. Os resultados podem ser
 salvos como imagem anotada e planilha CSV.
+
+A foto é classificada pela CNN e pelo critério clássico na mesma análise. O
+seletor "Classificação" só troca qual dos dois resultados aparece na tela,
+sem processar a foto de novo, e o resumo mostra os dois percentuais lado a
+lado. Cada abordagem se apoia numa premissa diferente, e comparar as duas na
+mesma foto mostra onde cada uma acerta e onde erra.
 """
 
 import csv
@@ -63,11 +69,17 @@ def build_layout():
         ],
         [sg.Checkbox("A foto tem moeda de referência", default=True, key="-USAR-MOEDA-")],
         [sg.HorizontalSeparator()],
+        [sg.Text("Classificação")],
+        [
+            sg.Radio("CNN", "MODO", key="-MODO-CNN-", default=True, enable_events=True),
+            sg.Radio("Critério clássico", "MODO", key="-MODO-CLASSICO-", enable_events=True),
+        ],
+        [sg.HorizontalSeparator()],
         [sg.Button("Analisar", key="-ANALISAR-", size=(14, 1), button_color=("white", "#1f6f3f")),
          sg.Button("Limpar", key="-LIMPAR-", size=(10, 1))],
         [sg.HorizontalSeparator()],
         [sg.Text("Resumo do lote", font=("Segoe UI", 10, "bold"))],
-        [sg.Multiline("", key="-RESUMO-", size=(40, 9), disabled=True,
+        [sg.Multiline("", key="-RESUMO-", size=(40, 12), disabled=True,
                       no_scrollbar=True, background_color="#f4f4f4")],
         [sg.Button("Salvar imagem anotada", key="-SALVAR-IMG-", size=(24, 1), disabled=True)],
         [sg.Button("Salvar medidas em CSV", key="-SALVAR-CSV-", size=(24, 1), disabled=True)],
@@ -110,6 +122,58 @@ def salvar_csv(caminho, resultado):
                                int(cv2.contourArea(contorno))])
 
 
+def analisar_nos_dois_modos(caminho, valores, classificadores):
+    """Roda a análise com cada classificador e devolve ``{modo: resultado}``.
+
+    A segmentação é determinística, então os contornos saem idênticos nas duas
+    rodadas e só os rótulos mudam.
+    """
+    imagem = pipeline.load_image(caminho)
+    return {
+        modo: pipeline.analyze(
+            imagem,
+            coin_name=valores["-MOEDA-"],
+            classifier=classificador,
+            use_coin=valores["-USAR-MOEDA-"],
+        )
+        for modo, classificador in classificadores.items()
+    }
+
+
+def texto_comparacao(resultados):
+    """Linhas finais do resumo, com os defeituosos de cada modo lado a lado."""
+    linhas = ["", "Comparação dos dois critérios:"]
+    for nome, chave in (("CNN", "cnn"), ("Critério clássico", "classico")):
+        if chave not in resultados:
+            linhas.append(f"  {nome}: indisponível (modelo não carregado)")
+            continue
+        resumo = resultados[chave]["summary"]
+        n = resumo["defeituosos"]
+        palavra = "defeituoso" if n == 1 else "defeituosos"
+        linhas.append(f"  {nome}: {n} {palavra} ({resumo['pct_defeituosos']:.1f}%)")
+    return "\n".join(linhas)
+
+
+def modo_escolhido(valores):
+    return "classico" if valores["-MODO-CLASSICO-"] else "cnn"
+
+
+def mostrar_resultado(janela, resultados, modo):
+    """Exibe na tela o resultado do modo escolhido."""
+    resultado = resultados[modo]
+    janela["-IMAGEM-"].update(data=to_png_bytes(resultado["annotated"]))
+    janela["-RESUMO-"].update(resultado["summary_text"] + "\n" + texto_comparacao(resultados))
+
+    total = resultado["summary"]["total"]
+    if resultado["escala_ok"]:
+        status = f"{total} grãos analisados — escala {resultado['px_per_mm']:.2f} px/mm."
+    else:
+        status = (f"{total} grãos analisados — sem moeda na foto, "
+                  "os tamanhos em mm não foram calculados.")
+    janela["-STATUS-"].update(f"{status} Mostrando: {resultado['modo']}.")
+    return resultado
+
+
 def main():
     """Abre a janela principal."""
     sg.theme(TEMA)
@@ -118,11 +182,22 @@ def main():
 
     janela["-MM-"].update(f"{config.COINS_MM[config.DEFAULT_COIN]:.0f} mm")
 
-    classificador = clf.CNNClassifier()
-    janela["-STATUS-"].update(
-        f"Pronto. Classificação por {classificador.modo}. Escolha uma foto."
-    )
+    # Os dois classificadores são criados uma vez só: carregar a CNN leva
+    # alguns segundos e não precisa se repetir a cada foto.
+    classificadores = {"classico": clf.CNNClassifier(usar_cnn=False)}
+    cnn = clf.CNNClassifier()
+    if cnn.model is not None:
+        classificadores = {"cnn": cnn, **classificadores}
+        janela["-STATUS-"].update("Pronto. CNN carregada. Escolha uma foto.")
+    else:
+        # Sem modelo ou sem TensorFlow, só o critério clássico fica disponível.
+        janela["-MODO-CNN-"].update(disabled=True)
+        janela["-MODO-CLASSICO-"].update(value=True)
+        janela["-STATUS-"].update(
+            "Pronto. CNN indisponível, usando o critério clássico. Escolha uma foto."
+        )
 
+    resultados = None
     resultado = None
 
     while True:
@@ -148,7 +223,12 @@ def main():
                 janela["-STATUS-"].update("Foto carregada. Clique em Analisar.")
                 janela["-SALVAR-IMG-"].update(disabled=True)
                 janela["-SALVAR-CSV-"].update(disabled=True)
+                resultados = None
                 resultado = None
+
+        elif evento in ("-MODO-CNN-", "-MODO-CLASSICO-"):
+            if resultados is not None:
+                resultado = mostrar_resultado(janela, resultados, modo_escolhido(valores))
 
         elif evento == "-ANALISAR-":
             caminho = valores["-ARQUIVO-"]
@@ -160,35 +240,19 @@ def main():
             janela.refresh()
 
             try:
-                resultado = pipeline.analyze_file(
-                    caminho,
-                    coin_name=valores["-MOEDA-"],
-                    classifier=classificador,
-                    use_coin=valores["-USAR-MOEDA-"],
-                )
+                resultados = analisar_nos_dois_modos(caminho, valores, classificadores)
             except pipeline.AnalysisError as erro:
+                resultados = resultado = None
                 janela["-STATUS-"].update("A análise não foi concluída.")
                 sg.popup_error(str(erro), title="Não foi possível analisar")
                 continue
 
-            janela["-IMAGEM-"].update(data=to_png_bytes(resultado["annotated"]))
-            janela["-RESUMO-"].update(resultado["summary_text"])
+            resultado = mostrar_resultado(janela, resultados, modo_escolhido(valores))
             janela["-SALVAR-IMG-"].update(disabled=False)
             janela["-SALVAR-CSV-"].update(disabled=False)
 
-            if resultado["escala_ok"]:
-                janela["-STATUS-"].update(
-                    f"{resultado['summary']['total']} grãos analisados — "
-                    f"escala {resultado['px_per_mm']:.2f} px/mm."
-                )
-            else:
-                janela["-STATUS-"].update(
-                    f"{resultado['summary']['total']} grãos analisados — "
-                    "sem moeda na foto, os tamanhos em mm não foram calculados."
-                )
-
         elif evento == "-LIMPAR-":
-            resultado = None
+            resultados = resultado = None
             janela["-ARQUIVO-"].update("")
             janela["-IMAGEM-"].update(data=None)
             janela["-TITULO-IMG-"].update("")
