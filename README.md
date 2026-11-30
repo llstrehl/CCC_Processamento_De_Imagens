@@ -176,9 +176,28 @@ fallback sem modelo e as mensagens de erro. As fotos usadas nos testes são
 geradas por `tests/synthetic.py` com quantidade de grãos conhecida, então o
 resultado esperado é exato e não depende de nenhum arquivo externo.
 
-## Exemplo de Interface
+## Exemplos de uso
 
-<img width="1400" height="632" alt="image" src="https://github.com/user-attachments/assets/27eb8aa0-7776-4dec-9252-7c1a3ef3cd64" />
+As imagens ficam em `docs/img/`.
+
+**Soja, classificada pela CNN.** 24 grãos, 1 defeituoso: o grão cortado na borda da foto.
+
+![Soja com CNN](docs/img/exemplo_soja.png)
+
+**Lote com maioria de grãos quebrados (imagem sintética).** A CNN aponta 8 de 12
+grãos como defeituosos (66,7%) e o critério clássico, nenhum: com o lote dominado
+por pedaços, a mediana vira a do pedaço. É o limite descrito em "Premissa do
+critério clássico". Com a moeda marcada, ela sai da contagem e o tamanho médio é
+calculado em milímetros (5,72 mm).
+
+![Lote com maioria quebrados](docs/img/exemplo_maioria_quebrados.png)
+
+**Milho de pipoca, critério clássico.** A contagem e a separação funcionam com qualquer
+grão, mas a classificação foi calibrada para soja nos dois modos: a CNN marca 79 de 80
+como defeituosos (nunca viu milho) e o clássico 51 (o milho é pontudo e a solidez fica
+abaixo do limiar de 0,90).
+
+![Milho com critério clássico](docs/img/exemplo_milho.png)
 
 
 ## Vídeo demonstrativo
