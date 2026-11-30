@@ -17,7 +17,6 @@ assim nenhum círculo falso é tomado como moeda e apaga os grãos.
 
 import argparse
 from pathlib import Path
-
 import cv2
 
 from . import classifier as clf
@@ -39,15 +38,17 @@ def extrair_de_foto(caminho, pasta_saida, prefixo=None, usar_moeda=True):
 
     imagem = load_image(caminho)
     imagem, _ = seg.resize_to_width(imagem)
+    contours, _ = seg.segment_grains(imagem, light_background=light_background)
 
-    moeda = scale_mod.detect_coin(imagem) if usar_moeda else None
-    contornos, _ = seg.segment_grains(imagem, ignore_circle=moeda)
-    if not contornos:
-        return {"inteiro": 0, "defeituoso": 0}
 
-    if moeda is not None and not scale_mod.validate_coin(moeda, contornos):
-        moeda = None
-        contornos, _ = seg.segment_grains(imagem)
+    # A moeda é escolhida entre os objetos encontrados, e só sai da lista de
+    # grãos depois de reconhecida.
+    coin = None
+    encontrada = scale_mod.find_coin(contours) if use_coin else None
+    if encontrada is not None:
+        indice, coin = encontrada
+        contours = [c for i, c in enumerate(contours) if i != indice]
+    
 
     rotulos = clf.classify_all_baseline(contornos)
     prefixo = prefixo or Path(caminho).stem
